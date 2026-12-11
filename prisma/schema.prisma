@@ -1,0 +1,195 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum Direction {
+  INBOUND
+  OUTBOUND
+}
+
+enum CallStatus {
+  RINGING
+  IN_PROGRESS
+  COMPLETED
+  NO_ANSWER
+  MISSED
+  VOICEMAIL
+  AI_HANDLED
+}
+
+model User {
+  id                 String             @id @default(cuid())
+  email              String             @unique
+  name               String
+  passwordHash       String
+  // Telnyx telephony credential used by this user's browser softphone
+  telnyxCredentialId String?
+  sipUsername        String?            @unique
+  createdAt          DateTime           @default(now())
+  memberships        Membership[]
+  assignments        NumberAssignment[]
+  callLegs           CallLeg[]
+  calls              Call[]
+  messages           Message[]
+}
+
+// A tenant. Every piece of business data hangs off an organization.
+model Organization {
+  id            String         @id @default(cuid())
+  name          String
+  createdAt     DateTime       @default(now())
+  members       Membership[]
+  phoneNumbers  PhoneNumber[]
+  contacts      Contact[]
+  conversations Conversation[]
+  calls         Call[]
+}
+
+model Membership {
+  id        String       @id @default(cuid())
+  userId    String
+  orgId     String
+  role      Role         @default(MEMBER)
+  createdAt DateTime     @default(now())
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, orgId])
+}
+
+model PhoneNumber {
+  id            String             @id @default(cuid())
+  orgId         String
+  e164          String             @unique
+  label         String
+  telnyxId      String?
+  // Telnyx AI Assistant that answers when nobody picks up (instead of voicemail)
+  aiAssistantId String?
+  createdAt     DateTime           @default(now())
+  org           Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  // No assignments = shared with (and rings) the whole organization
+  assignments   NumberAssignment[]
+  conversations Conversation[]
+  calls         Call[]
+}
+
+model NumberAssignment {
+  id            String      @id @default(cuid())
+  phoneNumberId String
+  userId        String
+  phoneNumber   PhoneNumber @relation(fields: [phoneNumberId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([phoneNumberId, userId])
+}
+
+model Contact {
+  id        String       @id @default(cuid())
+  orgId     String
+  name      String
+  phone     String
+  notes     String?
+  createdAt DateTime     @default(now())
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, phone])
+}
+
+// One thread per (business number, outside party). Holds both texts and calls.
+model Conversation {
+  id             String       @id @default(cuid())
+  orgId          String
+  phoneNumberId  String
+  contactPhone   String
+  unreadCount    Int          @default(0)
+  lastActivityAt DateTime     @default(now())
+  org            Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  phoneNumber    PhoneNumber  @relation(fields: [phoneNumberId], references: [id], onDelete: Cascade)
+  messages       Message[]
+  calls          Call[]
+
+  @@unique([phoneNumberId, contactPhone])
+  @@index([orgId, lastActivityAt])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  direction      Direction
+  body           String
+  mediaUrls      String[]
+  status         String
+  telnyxId       String?      @unique
+  sentByUserId   String?
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sentBy         User?        @relation(fields: [sentByUserId], references: [id], onDelete: SetNull)
+
+  @@index([conversationId, createdAt])
+}
+
+model Call {
+  id                  String        @id @default(cuid())
+  orgId               String
+  phoneNumberId       String
+  conversationId      String
+  direction           Direction
+  fromNumber          String
+  toNumber            String
+  status              CallStatus
+  // The customer's PSTN leg (Call Control), in either direction
+  telnyxCallControlId String?       @unique
+  // Who answered (inbound) or placed (outbound) the call
+  userId              String?
+  startedAt           DateTime      @default(now())
+  answeredAt          DateTime?
+  endedAt             DateTime?
+  recordingId         String?
+  recordingUrl        String?
+  // Claude-written recap; "" while being generated or when there was nothing to summarize
+  summary             String?
+  org                 Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  phoneNumber         PhoneNumber   @relation(fields: [phoneNumberId], references: [id], onDelete: Cascade)
+  conversation        Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user                User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  legs                CallLeg[]
+  transcript          TranscriptSegment[]
+
+  @@index([orgId, startedAt])
+}
+
+// One leg per softphone we ring for an inbound call
+model CallLeg {
+  id            String   @id @default(cuid())
+  callId        String
+  userId        String
+  callControlId String   @unique
+  state         String   @default("ringing") // ringing | answered | ended
+  createdAt     DateTime @default(now())
+  call          Call     @relation(fields: [callId], references: [id], onDelete: Cascade)
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// One finalized utterance from live transcription. Each side is transcribed separately, so speaker is known.
+model TranscriptSegment {
+  id        String   @id @default(cuid())
+  callId    String
+  speaker   String // contact | agent
+  userId    String?
+  text      String
+  createdAt DateTime @default(now())
+  call      Call     @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  @@index([callId, createdAt])
+}

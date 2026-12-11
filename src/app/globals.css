@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f6f6f9;
+  --surface: #ffffff;
+  --surface-2: #f1f1f5;
+  --line: #e5e5ec;
+  --fg: #15151c;
+  --muted: #676779;
+  --subtle: #9b9bab;
+  --brand: #5b4fe0;
+  --brand-hover: #4a3fcc;
+  --brand-soft: #efedfd;
+  --brand-fg: #ffffff;
+  --success: #12a150;
+  --danger: #e5484d;
+  --warning: #e59a10;
+  --shadow: 0 1px 2px rgb(20 20 40 / 0.04), 0 8px 24px rgb(20 20 40 / 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d0d12;
+    --surface: #15151c;
+    --surface-2: #1d1d26;
+    --line: #2a2a35;
+    --fg: #ececf2;
+    --muted: #a3a3b5;
+    --subtle: #6d6d80;
+    --brand: #7d72f5;
+    --brand-hover: #9088f8;
+    --brand-soft: #24213f;
+    --brand-fg: #ffffff;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px rgb(0 0 0 / 0.35);
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-fg: var(--brand-fg);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-warning: var(--warning);
+  --shadow-card: var(--shadow);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--line);
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+  }
+  ::selection {
+    background: var(--brand-soft);
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}

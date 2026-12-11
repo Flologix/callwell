@@ -11,7 +11,7 @@ The business phone your whole team shares, self-hosted on your own Telnyx accoun
 - **Voicemail and call recording**, plus live transcripts and Claude call summaries with action items *(experimental: still being verified on live calls)*.
 - **Multi-tenant** workspaces, roles, signed webhooks, rate-limited login, and toll-fraud guardrails.
 
-▶️ **[Watch the 65-second demo](docs/callwell-demo.mp4)**
+▶️ **[Watch the live app demo](docs/callwell-live-demo.mp4)** (a real walkthrough, 65 s) · [animated overview](docs/callwell-demo.mp4)
 
 **Stack:** Next.js 15 (App Router) · TypeScript · Postgres + Prisma · Telnyx WebRTC, Call Control, and Messaging · Claude · Tailwind
 

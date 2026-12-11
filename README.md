@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/banner.png" alt="Callwell: the open-source business phone your whole team shares" width="100%"></p>
+
 # Callwell
 
 The business phone your whole team shares, self-hosted on your own Telnyx account.

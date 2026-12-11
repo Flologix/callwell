@@ -1,0 +1,67 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Callwell banner</title>
+<!-- GitHub banner / social preview. Render: see the README in this folder's parent (docs/banner.png). 1280×640 CSS px. -->
+<style>
+@font-face{font-family:Inter;src:url(inter.woff2) format("woff2");font-weight:100 900}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1280px;height:640px;overflow:hidden}
+body{font-family:Inter,system-ui,sans-serif;color:#fff;background:#17133a;position:relative}
+.glow{position:absolute;border-radius:50%;filter:blur(90px)}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);font-size:17px;font-weight:500;color:#e6e3ff}
+.chip i{width:7px;height:7px;border-radius:50%;background:#8f86ff;display:inline-block}
+.card{background:#fff;color:#15151c;border-radius:26px;box-shadow:0 40px 90px rgba(0,0,0,.45)}
+.key{width:58px;height:58px;border-radius:50%;background:#f1f1f5;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.key b{font-size:24px;font-weight:300;line-height:1}.key s{text-decoration:none;font-size:7px;font-weight:600;letter-spacing:.15em;color:#9b9bab;height:9px;margin-top:2px}
+.av{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;font-weight:600}
+</style></head>
+<body>
+<div class="glow" style="width:560px;height:560px;right:-120px;top:-180px;background:#5b4fe0;opacity:.55"></div>
+<div class="glow" style="width:420px;height:420px;left:-140px;bottom:-220px;background:#2bb5a0;opacity:.25"></div>
+
+<!-- left: brand -->
+<div style="position:absolute;left:72px;top:0;bottom:0;width:640px;display:flex;flex-direction:column;justify-content:center">
+  <div style="display:flex;align-items:center;gap:18px">
+    <svg width="68" height="68" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#5b4fe0"/><path d="M11.2 8.5c.5 0 .9.3 1.1.7l1.3 3.1c.2.5.1 1-.3 1.4l-1.4 1.2a11 11 0 0 0 5.2 5.2l1.2-1.4c.4-.4.9-.5 1.4-.3l3.1 1.3c.4.2.7.6.7 1.1v2.4c0 .7-.6 1.3-1.3 1.3A14.2 14.2 0 0 1 8.5 10.8c0-.7.6-1.3 1.3-1.3z" fill="#fff"/><path d="M18 8.5a6 6 0 0 1 5.5 5.5M18 11.6a3 3 0 0 1 2.4 2.4" stroke="#fff" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+    <span style="font-size:72px;font-weight:800;letter-spacing:-.045em">Callwell</span>
+  </div>
+  <div style="margin-top:22px;font-size:34px;line-height:1.25;font-weight:600;letter-spacing:-.02em;max-width:600px">
+    The open-source business phone<br><span style="color:#a79fff">your whole team shares.</span>
+  </div>
+  <div style="margin-top:30px;display:flex;flex-wrap:wrap;gap:10px;max-width:610px">
+    <span class="chip"><i></i>Shared inbox</span>
+    <span class="chip"><i></i>Team ringing</span>
+    <span class="chip"><i></i>Browser softphone</span>
+    <span class="chip"><i></i>Voicemail + recording</span>
+    <span class="chip"><i></i>Agent setup via MCP</span>
+  </div>
+  <div style="margin-top:30px;font-size:16px;color:rgba(255,255,255,.55);letter-spacing:.02em">Self-hosted on Telnyx · Next.js · AGPL-3.0</div>
+</div>
+
+<!-- right: product -->
+<div class="card" style="position:absolute;right:96px;top:70px;width:300px;height:500px;padding:20px 26px">
+  <div style="display:flex;align-items:center;gap:7px;font-size:12px;color:#676779;font-weight:600"><span style="width:8px;height:8px;border-radius:50%;background:#12a150"></span>Available</div>
+  <div style="margin-top:10px;border:1px solid #e5e5ec;border-radius:9px;padding:7px 10px;font-size:11px;color:#15151c">Calling from Main line</div>
+  <div style="height:56px;display:flex;align-items:center;justify-content:center;font-size:27px;font-weight:300">(415) 555-0142</div>
+  <div style="display:grid;grid-template-columns:repeat(3,58px);gap:9px 22px;justify-content:center">
+    <div class="key"><b>1</b><s></s></div><div class="key"><b>2</b><s>ABC</s></div><div class="key"><b>3</b><s>DEF</s></div>
+    <div class="key"><b>4</b><s>GHI</s></div><div class="key"><b>5</b><s>JKL</s></div><div class="key"><b>6</b><s>MNO</s></div>
+    <div class="key"><b>7</b><s>PQRS</s></div><div class="key"><b>8</b><s>TUV</s></div><div class="key"><b>9</b><s>WXYZ</s></div>
+    <div class="key"><b>*</b><s></s></div><div class="key"><b>0</b><s>+</s></div><div class="key"><b>#</b><s></s></div>
+  </div>
+  <div style="margin:16px auto 0;width:60px;height:60px;border-radius:50%;background:#12a150;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 24px rgba(18,161,80,.35)">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>
+  </div>
+</div>
+
+<!-- floating incoming-call card -->
+<div class="card" style="position:absolute;right:372px;top:392px;width:300px;padding:16px 18px;display:flex;align-items:center;gap:12px;border-radius:18px">
+  <span class="av" style="width:44px;height:44px;font-size:16px;background:hsl(280 58% 52%)">MG</span>
+  <div style="flex:1;min-width:0">
+    <div style="font-size:11px;font-weight:600;color:#676779;letter-spacing:.05em;text-transform:uppercase">Incoming · Main line</div>
+    <div style="font-size:16px;font-weight:700;margin-top:1px">Maria Gonzalez</div>
+  </div>
+  <span style="width:38px;height:38px;border-radius:50%;background:#12a150;display:flex;align-items:center;justify-content:center">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+  </span>
+</div>
+</body></html>

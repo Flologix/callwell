@@ -12,7 +12,8 @@ import { callSummary } from "@/lib/format";
 
 type CallRow = {
   id: string;
-  conversationId: string;
+  conversationId: string | null;
+  internal: boolean;
   direction: "INBOUND" | "OUTBOUND";
   status: string;
   remote: string;
@@ -78,9 +79,13 @@ export default function CallsPage() {
                     <Avatar name={c.remoteName ?? "#"} size={40} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <Link href={`/inbox?c=${c.conversationId}`} className="truncate font-medium hover:underline">
-                          {c.remoteName ?? formatPhone(c.remote)}
-                        </Link>
+                        {c.conversationId ? (
+                          <Link href={`/inbox?c=${c.conversationId}`} className="truncate font-medium hover:underline">
+                            {c.remoteName ?? formatPhone(c.remote)}
+                          </Link>
+                        ) : (
+                          <span className="truncate font-medium">{c.remoteName ?? c.remote}</span>
+                        )}
                         <Badge>{c.phoneNumber.label}</Badge>
                       </div>
                       <p className={`mt-0.5 flex items-center gap-1.5 text-sm ${missed ? "text-danger" : "text-muted"}`}>
@@ -92,7 +97,7 @@ export default function CallsPage() {
                     <span className="hidden text-sm text-subtle sm:block">
                       {new Date(c.startedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
                     </span>
-                    <Button variant="secondary" size="sm" onClick={() => dial(c.remote, c.phoneNumber.id).catch((e) => alert(e.message))}>
+                    <Button variant="secondary" size="sm" onClick={() => dial(c.internal ? c.remote.replace(/\D/g, "") : c.remote, c.phoneNumber.id).catch((e) => alert(e.message))}>
                       <Phone size={14} /> Call
                     </Button>
                   </div>

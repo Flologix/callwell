@@ -65,7 +65,9 @@ export type ClientState =
   | { k: "bridge"; callId: string; to: string } // customer leg answered; connect it to softphone leg `to`
   | { k: "notice"; callId: string; to: string } // recording notice playing; bridge to `to` when it ends
   | { k: "vm"; callId: string } // customer leg sent to voicemail
-  | { k: "ai"; callId: string; assistantId: string }; // customer leg handed to a Telnyx AI Assistant
+  | { k: "ai"; callId: string; assistantId: string } // customer leg handed to a Telnyx AI Assistant
+  | { k: "menu"; callId: string } // customer leg answered to hear the phone menu
+  | { k: "int-callee"; callId: string }; // teammate's softphone leg for an internal (extension) call
 
 export const encodeState = (s: ClientState) => Buffer.from(JSON.stringify(s)).toString("base64");
 

@@ -7,6 +7,7 @@ The business phone your whole team shares, self-hosted on your own Telnyx accoun
 - **Shared inbox:** texts and calls for every business number, threaded per contact.
 - **Team ringing:** incoming calls ring everyone assigned to a number at once, and the first to answer gets the call.
 - **Browser softphone:** call from any browser, always showing your business number as caller ID.
+- **Extensions and a phone menu:** "press 1 for sales, or dial an extension", plus teammate-to-teammate calls by extension.
 - **Voicemail, or an AI receptionist** when nobody picks up.
 - **Voicemail and call recording**, plus live transcripts and Claude call summaries with action items *(experimental: still being verified on live calls)*.
 - **Multi-tenant** workspaces, roles, signed webhooks, rate-limited login, and toll-fraud guardrails.

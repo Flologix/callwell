@@ -17,6 +17,7 @@ export async function GET() {
       e164: n.e164,
       label: n.label,
       aiAssistantId: n.aiAssistantId,
+      menu: { enabled: n.menuEnabled, greeting: n.menuGreeting ?? "", options: n.menuOptions ?? [] },
       userIds: n.assignments.map((a) => a.userId),
     })),
   );

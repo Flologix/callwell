@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { endSession, startSession } from "@/lib/auth";
 import { clear, hit, isLimited } from "@/lib/rate-limit";
+import { ensureExtensions } from "@/lib/extensions";
 
 export type FormState = { error?: string } | undefined;
 
@@ -49,6 +50,7 @@ export async function signup(_: FormState, form: FormData): Promise<FormState> {
     },
     include: { memberships: true },
   });
+  await ensureExtensions(user.memberships[0].orgId);
   await startSession({ userId: user.id, orgId: user.memberships[0].orgId });
   redirect("/inbox");
 }

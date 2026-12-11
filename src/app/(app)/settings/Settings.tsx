@@ -2,14 +2,22 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, Check, KeyRound, Link2, Phone, Search, ShoppingCart, UserPlus } from "lucide-react";
+import { Bot, Check, KeyRound, Link2, ListOrdered, Phone, Plus, Search, ShoppingCart, Trash2, UserPlus } from "lucide-react";
 import { useSoftphone } from "@/components/Softphone";
 import { Avatar, Badge, Button, Card, Input, PageHeader, Select } from "@/components/ui";
 import { api, usePolling } from "@/lib/fetcher";
 import { formatPhone } from "@/lib/phone";
 
-type NumberRow = { id: string; e164: string; label: string; aiAssistantId: string | null; userIds: string[] };
-type Member = { userId: string; name: string; email: string; role: string; softphoneReady: boolean };
+type MenuOption = { digit: string; label: string; userIds: string[] };
+type NumberRow = {
+  id: string;
+  e164: string;
+  label: string;
+  aiAssistantId: string | null;
+  userIds: string[];
+  menu: { enabled: boolean; greeting: string; options: MenuOption[] };
+};
+type Member = { userId: string; name: string; email: string; role: string; extension: string | null; softphoneReady: boolean };
 type Available = { phoneNumber: string; region: string; monthlyCost?: string };
 
 export function Settings({ admin }: { admin: boolean }) {
@@ -72,6 +80,7 @@ export function Settings({ admin }: { admin: boolean }) {
                     <p className="font-medium">{m.name}</p>
                     <p className="truncate text-sm text-muted">{m.email}</p>
                   </div>
+                  <ExtensionField member={m} admin={admin} onSaved={changed} />
                   {m.softphoneReady ? <Badge tone="success">Phone set up</Badge> : <Badge>Not signed in yet</Badge>}
                   <Badge tone={m.role === "MEMBER" ? "neutral" : "brand"}>{m.role.charAt(0) + m.role.slice(1).toLowerCase()}</Badge>
                 </div>
@@ -137,17 +146,23 @@ function NumberCard({ number, members, admin, onSaved }: { number: NumberRow; me
   const [label, setLabel] = useState(number.label);
   const [userIds, setUserIds] = useState(number.userIds);
   const [assistant, setAssistant] = useState(number.aiAssistantId ?? "");
+  const [menu, setMenu] = useState(number.menu);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
   const dirty =
     label !== number.label ||
     assistant !== (number.aiAssistantId ?? "") ||
+    JSON.stringify(menu) !== JSON.stringify(number.menu) ||
     userIds.slice().sort().join() !== number.userIds.slice().sort().join();
 
   const save = async () => {
     setSaving(true);
     try {
-      await api(`/api/numbers/${number.id}`, { method: "PATCH", body: { label, userIds, aiAssistantId: assistant } });
+      setError(undefined);
+      await api(`/api/numbers/${number.id}`, { method: "PATCH", body: { label, userIds, aiAssistantId: assistant, menu } });
       onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
@@ -215,7 +230,108 @@ function NumberCard({ number, members, admin, onSaved }: { number: NumberRow; me
           <span className="text-sm text-muted">{assistant ? "AI assistant answers" : "Voicemail"}</span>
         )}
       </div>
+      <PhoneMenuEditor menu={menu} members={members} admin={admin} onChange={setMenu} />
+      {error && <p className="mt-3 text-sm text-danger">{error}</p>}
     </Card>
+  );
+}
+
+/** "Press 1 for sales…" menu for a number. Callers can also dial any teammate's extension. */
+function PhoneMenuEditor({
+  menu,
+  members,
+  admin,
+  onChange,
+}: {
+  menu: NumberRow["menu"];
+  members: Member[];
+  admin: boolean;
+  onChange: (m: NumberRow["menu"]) => void;
+}) {
+  const used = new Set(menu.options.map((o) => o.digit));
+  const nextDigit = ["1", "2", "3", "4", "5", "6", "7", "8", "9"].find((d) => !used.has(d));
+  const setOption = (i: number, patch: Partial<MenuOption>) =>
+    onChange({ ...menu, options: menu.options.map((o, j) => (j === i ? { ...o, ...patch } : o)) });
+
+  return (
+    <div className="mt-4 rounded-xl border p-4">
+      <label className="flex items-center gap-2 text-sm font-medium">
+        <input type="checkbox" disabled={!admin} checked={menu.enabled} onChange={(e) => onChange({ ...menu, enabled: e.target.checked })} />
+        <ListOrdered size={15} className="text-brand" /> Phone menu
+        <span className="font-normal text-muted">— callers press an option or dial an extension</span>
+      </label>
+      {menu.enabled && (
+        <div className="mt-3 space-y-2">
+          {menu.options.map((o, i) => (
+            <div key={o.digit} className="flex flex-wrap items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-soft text-sm font-semibold text-brand">{o.digit}</span>
+              <Input value={o.label} disabled={!admin} onChange={(e) => setOption(i, { label: e.target.value })} placeholder="e.g. Sales" className="h-8 w-36 text-sm" />
+              <span className="text-xs text-subtle">rings</span>
+              {members.map((m) => {
+                const on = o.userIds.includes(m.userId);
+                return (
+                  <button
+                    key={m.userId}
+                    disabled={!admin}
+                    onClick={() => setOption(i, { userIds: on ? o.userIds.filter((u) => u !== m.userId) : [...o.userIds, m.userId] })}
+                    className={`rounded-full border px-2.5 py-0.5 text-xs transition ${on ? "border-brand bg-brand-soft text-brand" : "text-muted hover:border-subtle"}`}
+                  >
+                    {m.name.split(" ")[0]}
+                  </button>
+                );
+              })}
+              {!o.userIds.length && <span className="text-xs text-subtle">(number&apos;s usual group)</span>}
+              {admin && (
+                <button onClick={() => onChange({ ...menu, options: menu.options.filter((_, j) => j !== i) })} className="ml-auto p-1 text-subtle hover:text-danger" aria-label="Remove option">
+                  <Trash2 size={14} />
+                </button>
+              )}
+            </div>
+          ))}
+          {admin && nextDigit && (
+            <Button size="sm" variant="ghost" onClick={() => onChange({ ...menu, options: [...menu.options, { digit: nextDigit, label: "", userIds: [] }] })}>
+              <Plus size={14} /> Add option {nextDigit}
+            </Button>
+          )}
+          <Input
+            value={menu.greeting}
+            disabled={!admin}
+            onChange={(e) => onChange({ ...menu, greeting: e.target.value })}
+            placeholder={`Greeting (optional) — default: "Thanks for calling. ${menu.options.map((o) => `For ${o.label || "…"}, press ${o.digit}.`).join(" ")} Or dial an extension at any time."`}
+            className="h-9 text-sm"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ExtensionField({ member, admin, onSaved }: { member: Member; admin: boolean; onSaved: () => void }) {
+  const [value, setValue] = useState(member.extension ?? "");
+  const [error, setError] = useState<string>();
+  const save = async () => {
+    if (value === (member.extension ?? "")) return;
+    try {
+      setError(undefined);
+      await api(`/api/members/${member.userId}`, { method: "PATCH", body: { extension: value } });
+      onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setValue(member.extension ?? "");
+    }
+  };
+  if (!admin) return member.extension ? <Badge>ext {member.extension}</Badge> : null;
+  return (
+    <span className="flex items-center gap-1.5" title={error}>
+      <span className="text-xs text-subtle">ext</span>
+      <input
+        value={value}
+        onChange={(e) => setValue(e.target.value.replace(/\D/g, "").slice(0, 4))}
+        onBlur={save}
+        onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
+        className={`w-14 rounded-md border bg-surface px-2 py-1 text-center text-sm outline-none focus:border-brand ${error ? "border-danger" : ""}`}
+      />
+    </span>
   );
 }
 

@@ -71,6 +71,19 @@ async function findWorkspace(ref) {
 
 const newPassword = () => randomBytes(12).toString("base64url");
 
+/** Same rule as the app: every member gets the next free extension from 101. */
+async function ensureExtensions(orgId) {
+  const members = await db.membership.findMany({ where: { orgId }, orderBy: { createdAt: "asc" } });
+  const taken = new Set(members.map((m) => m.extension).filter(Boolean));
+  let next = 101;
+  for (const m of members) {
+    if (m.extension) continue;
+    while (taken.has(String(next))) next++;
+    await db.membership.update({ where: { id: m.id }, data: { extension: String(next) } });
+    taken.add(String(next));
+  }
+}
+
 // North American area codes that belong to Canada; everything else in +1 is treated as US
 const CANADA = new Set("204 226 236 249 250 257 263 289 306 343 354 365 367 368 382 387 403 416 418 428 431 437 438 450 468 474 506 514 519 548 579 581 584 587 604 613 639 647 672 683 705 709 742 753 778 780 782 807 819 825 867 873 879 902 905 942".split(" "));
 
@@ -298,12 +311,13 @@ server.registerTool(
       orgs.map((o) => ({
         id: o.id,
         name: o.name,
-        members: o.members.map((m) => ({ name: m.user.name, email: m.user.email, role: m.role, signedIn: Boolean(m.user.sipUsername) })),
+        members: o.members.map((m) => ({ name: m.user.name, email: m.user.email, role: m.role, extension: m.extension, signedIn: Boolean(m.user.sipUsername) })),
         numbers: o.phoneNumbers.map((n) => ({
           number: n.e164,
           label: n.label,
           rings: n.assignments.length ? n.assignments.map((a) => a.user.email) : "everyone",
           ifUnanswered: n.aiAssistantId ? `AI assistant ${n.aiAssistantId}` : "voicemail",
+          phoneMenu: n.menuEnabled ? { greeting: n.menuGreeting, options: n.menuOptions } : "off",
         })),
       })),
     );
@@ -336,8 +350,9 @@ server.registerTool(
       },
       include: { memberships: true },
     });
+    await ensureExtensions(user.memberships[0].orgId);
     return text(
-      `Created workspace "${company}" (id ${user.memberships[0].orgId}) with owner ${email}.` +
+      `Created workspace "${company}" (id ${user.memberships[0].orgId}) with owner ${email} (extension 101).` +
         (password ? "" : `\nGenerated password (shown once): ${pw}`) +
         `\nThey sign in at ${process.env.PUBLIC_URL ?? "the app URL"}/login.`,
     );
@@ -355,9 +370,10 @@ server.registerTool(
       email: z.string().email(),
       role: z.enum(["MEMBER", "ADMIN"]).default("MEMBER"),
       password: z.string().min(8).max(200).optional(),
+      extension: z.string().regex(/^\d{2,4}$/).optional().describe("Internal extension; auto-assigned from 101 if omitted"),
     },
   },
-  async ({ workspace, name, email, role, password }) => {
+  async ({ workspace, name, email, role, password, extension }) => {
     try {
       const org = await findWorkspace(workspace);
       const addr = email.toLowerCase();
@@ -367,12 +383,18 @@ server.registerTool(
         pw = password ?? newPassword();
         user = await db.user.create({ data: { name, email: addr, passwordHash: await bcrypt.hash(pw, 10) } });
       }
-      await db.membership.upsert({
+      if (extension && (await db.membership.findFirst({ where: { orgId: org.id, extension, NOT: { userId: user.id } } })))
+        return fail(`Extension ${extension} is already taken in "${org.name}".`);
+      const m = await db.membership.upsert({
         where: { userId_orgId: { userId: user.id, orgId: org.id } },
-        create: { userId: user.id, orgId: org.id, role },
-        update: { role },
+        create: { userId: user.id, orgId: org.id, role, extension: extension ?? null },
+        update: { role, ...(extension ? { extension } : {}) },
       });
-      return text(`${addr} is now ${role.toLowerCase()} of "${org.name}".${pw && !password ? `\nGenerated password (shown once): ${pw}` : ""}`);
+      await ensureExtensions(org.id);
+      const ext = (await db.membership.findUnique({ where: { id: m.id } })).extension;
+      return text(
+        `${addr} is now ${role.toLowerCase()} of "${org.name}" (extension ${ext}).${pw && !password ? `\nGenerated password (shown once): ${pw}` : ""}`,
+      );
     } catch (e) {
       return fail(e.message);
     }
@@ -497,6 +519,52 @@ server.registerTool(
       `${e164} now rings ${members.length ? members.map((m) => m.user.name).join(", ") : "everyone in the workspace"}` +
         (ai_assistant_id !== undefined ? `; if unanswered: ${ai_assistant_id.trim() ? `AI assistant ${ai_assistant_id.trim()}` : "voicemail"}` : "") +
         ".",
+    );
+  },
+);
+
+server.registerTool(
+  "set_phone_menu",
+  {
+    title: "Set a number's phone menu",
+    description:
+      "Turns the phone menu on/off for a number. Callers hear the greeting (auto-generated from the options if omitted), then press an option digit to ring that option's members, dial a teammate's extension, or press nothing to ring the number's usual group.",
+    inputSchema: {
+      phone_number: z.string(),
+      enabled: z.boolean(),
+      greeting: z.string().max(500).optional(),
+      options: z
+        .array(
+          z.object({
+            digit: z.string().regex(/^[1-9]$/),
+            label: z.string().min(1).max(40),
+            member_emails: z.array(z.string().email()).describe("Members to ring; [] = the number's usual group"),
+          }),
+        )
+        .max(9)
+        .default([]),
+    },
+  },
+  async ({ phone_number, enabled, greeting, options }) => {
+    const e164 = toE164(phone_number);
+    const number = e164 && (await db.phoneNumber.findUnique({ where: { e164 } }));
+    if (!number) return fail(`No workspace number ${phone_number}.`);
+    if (new Set(options.map((o) => o.digit)).size !== options.length) return fail("Each option needs a different digit.");
+    const members = await db.membership.findMany({ where: { orgId: number.orgId }, include: { user: true } });
+    const byEmail = new Map(members.map((m) => [m.user.email, m.userId]));
+    const missing = options.flatMap((o) => o.member_emails.filter((e) => !byEmail.has(e.toLowerCase())));
+    if (missing.length) return fail(`Not members of this workspace: ${[...new Set(missing)].join(", ")}`);
+    const menuOptions = options.map((o) => ({ digit: o.digit, label: o.label, userIds: o.member_emails.map((e) => byEmail.get(e.toLowerCase())) }));
+    await db.phoneNumber.update({
+      where: { id: number.id },
+      data: { menuEnabled: enabled, menuGreeting: greeting?.trim() || null, menuOptions },
+    });
+    await ensureExtensions(number.orgId);
+    const exts = members.map((m) => `${m.user.name} ${m.extension ?? "(assigned now)"}`).join(", ");
+    return text(
+      enabled
+        ? `Phone menu on for ${e164}: ${options.map((o) => `${o.digit} = ${o.label}`).join(", ") || "extensions only"}. Extensions: ${exts}.`
+        : `Phone menu off for ${e164}; calls ring the usual group directly.`,
     );
   },
 );

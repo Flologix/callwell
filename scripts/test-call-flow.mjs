@@ -274,6 +274,88 @@ try {
   call = await callBy({ id: out4.id });
   check("race: early PSTN failure still releases the user", call.status === "NO_ANSWER" && action(m, a4.response.data.call_control_id, "hangup").length);
 
+  // ===== 9. Phone menu: option, extension, timeout, voicemail =====
+  const byEmail = Object.fromEntries(members.map((mm) => [mm.user.email, mm.userId]));
+  const sam = byEmail["sam@example.com"], priya = byEmail["priya@example.com"];
+  const exts = { [demo.id]: "101", [sam]: "102", [priya]: "103" };
+  for (const [userId, extension] of Object.entries(exts)) await db.membership.update({ where: { userId_orgId: { userId, orgId } }, data: { extension } });
+  await db.phoneNumber.update({ where: { id: main.id }, data: { menuEnabled: true, menuGreeting: null, menuOptions: [{ digit: "1", label: "Sales", userIds: [sam] }] } });
+
+  m = reqs.length;
+  await wh("call.initiated", { call_control_id: "in-5", direction: "incoming", from: "+15551230005", to: main.e164 });
+  const menuAnswer = action(m, "in-5", "answer")[0];
+  check("menu: caller answered straight away with menu state", menuAnswer && state(menuAnswer.body.client_state).k === "menu");
+  check("menu: nobody rings before the caller chooses", dials(m).length === 0);
+  check("menu: call marked as answered-by-us", (await callBy({ telnyxCallControlId: "in-5" })).customerAnswered === true);
+  m = reqs.length;
+  await wh("call.answered", { call_control_id: "in-5", client_state: menuAnswer.body.client_state });
+  const gather = action(m, "in-5", "gather_using_speak")[0];
+  check("menu: greeting lists options and invites extensions", /For Sales, press 1/.test(gather?.body.payload ?? "") && /extension/i.test(gather.body.payload) && gather.body.maximum_digits === 4 && gather.body.voice);
+  m = reqs.length;
+  await wh("call.gather.ended", { call_control_id: "in-5", digits: "1", status: "valid", client_state: gather.body.client_state });
+  check("menu: option 1 rings only its people (Sam)", dials(m).length === 1 && dials(m)[0].body.to === `sip:sip-${sam}@sip.telnyx.com`, dials(m).map((d) => d.body.to).join(","));
+  check("menu: caller hears ringback while it rings", action(m, "in-5", "playback_start")[0]?.body.audio_url?.endsWith("/api/ringback"));
+  const samLeg = dials(m)[0];
+  m = reqs.length;
+  await wh("call.answered", { call_control_id: samLeg.response.data.call_control_id, client_state: samLeg.body.client_state });
+  check("menu: answered → ringback stops, notice plays, no second answer", action(m, "in-5", "playback_stop").length === 1 && action(m, "in-5", "speak").length === 1 && !action(m, "in-5", "answer").length);
+  await wh("call.hangup", { call_control_id: "in-5" });
+
+  m = reqs.length;
+  await wh("call.initiated", { call_control_id: "in-6", direction: "incoming", from: "+15551230006", to: main.e164 });
+  await wh("call.gather.ended", { call_control_id: "in-6", digits: "103", status: "valid", client_state: action(m, "in-6", "answer")[0].body.client_state });
+  check("menu: dialing extension 103 rings Priya only", dials(m).length === 1 && dials(m)[0].body.to === `sip:sip-${priya}@sip.telnyx.com`);
+  check("menu: extension shown in the caller label", /ext 103/.test(dials(m)[0]?.body.from_display_name ?? ""));
+  await wh("call.hangup", { call_control_id: "in-6" });
+
+  m = reqs.length;
+  await wh("call.initiated", { call_control_id: "in-7", direction: "incoming", from: "+15551230007", to: main.e164 });
+  await wh("call.gather.ended", { call_control_id: "in-7", digits: "", status: "timeout", client_state: action(m, "in-7", "answer")[0].body.client_state });
+  check("menu: pressing nothing rings the usual group (everyone)", dials(m).length === members.length, `${dials(m).length} dials`);
+  await wh("call.hangup", { call_control_id: "in-7" });
+
+  m = reqs.length;
+  await wh("call.initiated", { call_control_id: "in-8", direction: "incoming", from: "+15551230008", to: main.e164 });
+  await wh("call.gather.ended", { call_control_id: "in-8", digits: "1", status: "valid", client_state: action(m, "in-8", "answer")[0].body.client_state });
+  const n0 = reqs.length;
+  await wh("call.hangup", { call_control_id: dials(m)[0].response.data.call_control_id, client_state: dials(m)[0].body.client_state });
+  const vmSpeak = action(n0, "in-8", "speak")[0];
+  check("menu: no answer → voicemail greeting without re-answering", vmSpeak && state(vmSpeak.body.client_state).k === "vm" && !action(n0, "in-8", "answer").length);
+  check("menu: missed call recorded", (await callBy({ telnyxCallControlId: "in-8" })).status === "MISSED");
+  await wh("call.hangup", { call_control_id: "in-8" });
+  await db.phoneNumber.update({ where: { id: main.id }, data: { menuEnabled: false, menuOptions: null } });
+
+  // ===== 10. Teammate call by extension =====
+  m = reqs.length;
+  const internal = await place("103");
+  check("internal: dialing an extension starts an internal call", internal.status === 200 && internal.internal === true, JSON.stringify(internal));
+  const callerDial = dials(m)[0];
+  check("internal: caller's own softphone rung first", callerDial?.body.to === `sip:sip-${demo.id}@sip.telnyx.com` && state(callerDial.body.client_state).k === "out-agent");
+  const callerLeg = callerDial.response.data.call_control_id;
+  m = reqs.length;
+  await wh("call.answered", { call_control_id: callerLeg, client_state: callerDial.body.client_state });
+  const calleeDial = dials(m)[0];
+  check("internal: teammate's softphone rung (never the phone network)", dials(m).length === 1 && calleeDial.body.to === `sip:sip-${priya}@sip.telnyx.com` && state(calleeDial.body.client_state).k === "int-callee");
+  check("internal: callee sees who's calling with extension", /ext 101/.test(calleeDial.body.from_display_name));
+  check("internal: caller hears ringback", action(m, callerLeg, "playback_start").length === 1);
+  const calleeLeg = calleeDial.response.data.call_control_id;
+  m = reqs.length;
+  await wh("call.answered", { call_control_id: calleeLeg, client_state: calleeDial.body.client_state });
+  check("internal: answered → ringback stops and browsers are bridged", action(m, callerLeg, "playback_stop").length === 1 && action(m, calleeLeg, "bridge")[0]?.body.call_control_id === callerLeg);
+  check("internal: status IN_PROGRESS", (await callBy({ id: internal.id })).status === "IN_PROGRESS");
+  m = reqs.length;
+  await wh("call.bridged", { call_control_id: callerLeg });
+  await wh("call.bridged", { call_control_id: calleeLeg });
+  check("internal: teammate calls aren't recorded or transcribed", !since(m).some((r) => /transcription_start|record_start/.test(r.path)));
+  await wh("call.hangup", { call_control_id: calleeLeg });
+  check("internal: one side hanging up ends both + COMPLETED", action(m, callerLeg, "hangup").length === 1 && (await callBy({ id: internal.id })).status === "COMPLETED");
+  await wh("call.hangup", { call_control_id: callerLeg });
+
+  const unknownExt = await place("999");
+  check("internal: unknown extension rejected", unknownExt.status === 400 && /999/.test(unknownExt.error));
+  const ownExt = await place("101");
+  check("internal: calling your own extension rejected", ownExt.status === 400);
+
   // ===== misc =====
   const badNames = reqs.filter((r) => r.path === "/v2/calls" && r.body?.from_display_name !== undefined && !/^[A-Za-z0-9 \-_~!.+]{1,128}$/.test(r.body.from_display_name));
   check("every dial uses a from_display_name Telnyx accepts", !badNames.length, badNames.map((r) => r.body.from_display_name).join(" | "));
@@ -286,7 +368,8 @@ try {
   await db.call.deleteMany({ where: { orgId, startedAt: { gte: testStart } } });
   await db.conversation.deleteMany({ where: { orgId, contactPhone: { startsWith: "+1555123" } } });
   for (const mem of members) await db.user.update({ where: { id: mem.userId }, data: { sipUsername: null, telnyxCredentialId: null } });
-  await db.phoneNumber.update({ where: { id: main.id }, data: { aiAssistantId: null } });
+  await db.phoneNumber.update({ where: { id: main.id }, data: { aiAssistantId: null, menuEnabled: false, menuOptions: null } });
+  await db.membership.updateMany({ where: { orgId }, data: { extension: null } });
   await db.$disconnect();
   try {
     process.kill(-server.pid);

@@ -1,9 +1,10 @@
 import "server-only";
-import type { PhoneNumber } from "@prisma/client";
+import type { Call, PhoneNumber } from "@prisma/client";
 import { db } from "./db";
 import { formatPhone, toE164 } from "./phone";
 import { touchConversation } from "./conversations";
 import { summarizeCall } from "./summarize";
+import { parseMenuOptions } from "./extensions";
 import {
   callAction,
   decodeState,
@@ -22,9 +23,14 @@ import {
  *
  * Inbound:  caller ──▶ ring every assigned softphone ──▶ first to answer wins ──▶ answer caller ──▶ notice ──▶ bridge
  *           nobody answers ──▶ AI Assistant (if configured) or greeting + beep + voicemail
+ *           with a phone menu: answer ──▶ "press 1 for sales, or dial an extension" ──▶ ringback while that
+ *           option's people (or that teammate) ring ──▶ first to answer is connected
  *
  * Outbound: user clicks Call ──▶ server dials the user's softphone (browser auto-answers, hears ringback)
  *           ──▶ server dials the customer from a verified business number ──▶ answered ──▶ notice ──▶ bridge
+ *
+ * Internal:  user dials a teammate's extension ──▶ server rings the user's softphone (auto-answers) ──▶ rings the
+ *           teammate's softphone ──▶ bridged browser to browser (no phone network, no recording)
  *
  * Once bridged: each leg is transcribed separately (so we know who said what) and the call is recorded.
  * When it ends: Claude summarizes the transcript into the thread.
@@ -39,10 +45,13 @@ type VoicePayload = {
   recording_id?: string;
   recording_urls?: { mp3?: string };
   transcription_data?: { transcript?: string; is_final?: boolean };
+  digits?: string;
+  status?: string;
 };
 
 const recordingEnabled = () => process.env.CALL_RECORDING !== "false";
 const notice = () => process.env.CALL_RECORDING_NOTICE ?? "This call may be recorded and transcribed.";
+const voicemailGreeting = () => process.env.VOICEMAIL_GREETING || "Please leave a message after the tone.";
 const speak = (callControlId: string, payload: string, state: ClientState) =>
   callAction(callControlId, "speak", { payload, voice: "female", language: "en-US", client_state: encodeState(state) });
 
@@ -57,8 +66,9 @@ export async function handleVoiceEvent(type: string, p: VoicePayload) {
       else if (state?.k === "out-agent") await onOutboundSoftphoneAnswered(p.call_control_id, state.callId);
       else if (state?.k === "out-pstn") await onOutboundCustomerAnswered(p.call_control_id, state.callId);
       else if (state?.k === "bridge") await connect(p.call_control_id, state.callId, state.to);
-      else if (state?.k === "vm")
-        await speak(p.call_control_id, process.env.VOICEMAIL_GREETING || "Please leave a message after the tone.", state);
+      else if (state?.k === "vm") await speak(p.call_control_id, voicemailGreeting(), state);
+      else if (state?.k === "menu") await playMenu(p.call_control_id, state.callId);
+      else if (state?.k === "int-callee") await onTeammateAnswered(p.call_control_id, state.callId);
       else if (state?.k === "ai")
         await callAction(p.call_control_id, "ai_assistant_start", { assistant: { id: state.assistantId } });
       break;
@@ -75,6 +85,9 @@ export async function handleVoiceEvent(type: string, p: VoicePayload) {
         if (recordingEnabled()) await startTranscription(p.call_control_id).catch((e) => console.error("Voicemail transcription failed", e));
       }
       else if (state?.k === "notice") await callAction(p.call_control_id, "bridge", { call_control_id: state.to });
+      break;
+    case "call.gather.ended":
+      if (state?.k === "menu") await onMenuChoice(p.call_control_id, state.callId, p.digits ?? "", p.status ?? "");
       break;
     case "call.bridged":
       await onBridged(p.call_control_id);
@@ -119,14 +132,29 @@ async function onInboundCall(p: VoicePayload) {
     },
   });
 
-  // Unassigned numbers ring the whole organization
-  const userIds = number.assignments.length
-    ? number.assignments.map((a) => a.userId)
-    : (await db.membership.findMany({ where: { orgId: number.orgId } })).map((m) => m.userId);
-  const users = await db.user.findMany({ where: { id: { in: userIds }, sipUsername: { not: null } } });
+  if (number.menuEnabled) {
+    await db.call.update({ where: { id: call.id }, data: { customerAnswered: true } });
+    await callAction(p.call_control_id, "answer", { client_state: encodeState({ k: "menu", callId: call.id }) });
+    return;
+  }
+  const rung = await ringSoftphones(call, number, await defaultRingGroup(number), from);
+  if (!rung) await sendToVoicemail(call.id, p.call_control_id);
+}
 
-  const contact = await db.contact.findUnique({ where: { orgId_phone: { orgId: number.orgId, phone: from } } });
-  const displayName = `${contact?.name ?? from} - ${number.label}`;
+/** Who a number rings by default: its assigned people, or the whole workspace if nobody is assigned. */
+async function defaultRingGroup(number: PhoneNumber) {
+  const assigned = await db.numberAssignment.findMany({ where: { phoneNumberId: number.id } });
+  if (assigned.length) return assigned.map((a) => a.userId);
+  return (await db.membership.findMany({ where: { orgId: number.orgId } })).map((m) => m.userId);
+}
+
+/** Ring these workspace members' softphones for an inbound call. Returns how many started ringing. */
+async function ringSoftphones(call: Call, number: PhoneNumber, userIds: string[], from: string, via?: string) {
+  const users = await db.user.findMany({
+    where: { id: { in: userIds }, sipUsername: { not: null }, memberships: { some: { orgId: call.orgId } } },
+  });
+  const contact = await db.contact.findUnique({ where: { orgId_phone: { orgId: call.orgId, phone: from } } });
+  const displayName = `${contact?.name ?? from} - ${number.label}${via ? ` ${via}` : ""}`;
 
   const results = await Promise.allSettled(
     users.map(async (user) => {
@@ -140,8 +168,61 @@ async function onInboundCall(p: VoicePayload) {
     }),
   );
   results.forEach((r) => r.status === "rejected" && console.error("Failed to ring softphone", r.reason));
+  return results.filter((r) => r.status === "fulfilled").length;
+}
 
-  if (!results.some((r) => r.status === "fulfilled")) await sendToVoicemail(call.id, p.call_control_id);
+// ---------- phone menu ----------
+
+async function playMenu(callControlId: string, callId: string) {
+  const call = await db.call.findUnique({ where: { id: callId }, include: { phoneNumber: true } });
+  if (!call) return;
+  const options = parseMenuOptions(call.phoneNumber.menuOptions) ?? [];
+  const greeting =
+    call.phoneNumber.menuGreeting?.trim() ||
+    ["Thanks for calling.", ...options.map((o) => `For ${o.label}, press ${o.digit}.`), "Or dial an extension at any time."].join(" ");
+  await callAction(callControlId, "gather_using_speak", {
+    payload: greeting,
+    voice: "female",
+    language: "en-US",
+    minimum_digits: 1,
+    maximum_digits: 4,
+    maximum_tries: 2,
+    timeout_millis: 6000,
+    inter_digit_timeout_millis: 2500,
+    valid_digits: "0123456789",
+    terminating_digit: "#",
+    client_state: encodeState({ k: "menu", callId }),
+  });
+}
+
+/** The caller pressed something (or nothing): ring that option's people, that extension, or the default group. */
+async function onMenuChoice(callControlId: string, callId: string, digits: string, status: string) {
+  if (status === "call_hangup" || status === "cancelled") return;
+  const call = await db.call.findUnique({ where: { id: callId }, include: { phoneNumber: true } });
+  if (!call || call.status !== "RINGING") return;
+
+  const options = parseMenuOptions(call.phoneNumber.menuOptions) ?? [];
+  const option = digits ? options.find((o) => o.digit === digits) : undefined;
+  const member = !option && digits ? await db.membership.findFirst({ where: { orgId: call.orgId, extension: digits } }) : null;
+  let userIds: string[];
+  let via: string | undefined;
+  if (option) {
+    userIds = option.userIds.length ? option.userIds : await defaultRingGroup(call.phoneNumber);
+    via = option.label;
+  } else if (member) {
+    userIds = [member.userId];
+    via = `ext ${digits}`;
+  } else {
+    userIds = await defaultRingGroup(call.phoneNumber);
+  }
+
+  try {
+    await callAction(callControlId, "playback_start", { audio_url: ringbackUrl(), loop: "infinity" });
+  } catch (e) {
+    console.warn("Ringback failed (is PUBLIC_URL reachable?)", e);
+  }
+  const rung = await ringSoftphones(call, call.phoneNumber, userIds, call.fromNumber, via);
+  if (!rung) await sendToVoicemail(callId, callControlId);
 }
 
 async function onSoftphoneAnswered(legCallControlId: string, callId: string) {
@@ -165,6 +246,12 @@ async function onSoftphoneAnswered(legCallControlId: string, callId: string) {
   const others = await db.callLeg.findMany({ where: { callId, state: "ringing", NOT: { id: leg.id } } });
   await Promise.all(others.map((o) => hangupQuietly(o.callControlId)));
 
+  if (leg.call.customerAnswered) {
+    // Phone menu: the caller is already up and hearing ringback
+    await callAction(leg.call.telnyxCallControlId, "playback_stop").catch(() => {});
+    await connect(leg.call.telnyxCallControlId, callId, legCallControlId);
+    return;
+  }
   await callAction(leg.call.telnyxCallControlId, "answer", {
     client_state: encodeState({ k: "bridge", callId, to: legCallControlId }),
   });
@@ -181,6 +268,17 @@ async function sendToVoicemail(callId: string, inboundCallControlId: string) {
   });
   if (!claimed.count) return;
   await touchConversation(call.orgId, call.phoneNumberId, call.fromNumber, { unread: true });
+  if (call.customerAnswered) {
+    // Already answered for the phone menu: go straight to the assistant or the voicemail greeting
+    await callAction(inboundCallControlId, "playback_stop").catch(() => {});
+    try {
+      if (assistantId) await callAction(inboundCallControlId, "ai_assistant_start", { assistant: { id: assistantId } });
+      else await speak(inboundCallControlId, voicemailGreeting(), { k: "vm", callId });
+    } catch (e) {
+      console.warn("Could not start voicemail/AI (caller probably hung up)", e);
+    }
+    return;
+  }
   const state: ClientState = assistantId ? { k: "ai", callId, assistantId } : { k: "vm", callId };
   try {
     await callAction(inboundCallControlId, "answer", { client_state: encodeState(state) });
@@ -229,7 +327,57 @@ export async function startOutboundCall(opts: {
   return call;
 }
 
-/** Step 2: the user's softphone is up. Play ringback to them and dial the customer. */
+/** Internal call step 1: ring the caller's own softphone (auto-answers), like an outbound call. */
+export async function startInternalCall(opts: {
+  orgId: string;
+  userId: string;
+  sipUsername: string;
+  number: PhoneNumber;
+  callee: { userId: string; name: string; extension: string };
+}) {
+  const call = await db.call.create({
+    data: {
+      orgId: opts.orgId,
+      phoneNumberId: opts.number.id,
+      direction: "OUTBOUND",
+      fromNumber: opts.number.e164,
+      toNumber: `ext ${opts.callee.extension}`,
+      status: "RINGING",
+      userId: opts.userId,
+      internal: true,
+      toUserId: opts.callee.userId,
+    },
+  });
+  try {
+    const callControlId = await dialSoftphone({
+      sipUsername: opts.sipUsername,
+      from: opts.number.e164,
+      fromDisplayName: `Calling ${opts.callee.name} ext ${opts.callee.extension}`,
+      state: { k: "out-agent", callId: call.id },
+      timeoutSecs: 20,
+    });
+    await db.callLeg.create({ data: { callId: call.id, userId: opts.userId, callControlId } });
+  } catch (e) {
+    await db.call.update({ where: { id: call.id }, data: { status: "NO_ANSWER", endedAt: new Date() } });
+    throw e;
+  }
+  return call;
+}
+
+/** Internal call step 3: the teammate picked up. Stop the caller's ringback and bridge the two browsers. */
+async function onTeammateAnswered(calleeCallControlId: string, callId: string) {
+  const caller = await db.callLeg.findFirst({ where: { callId, state: "answered" } });
+  const won = await db.call.updateMany({ where: { id: callId, status: "RINGING" }, data: { status: "IN_PROGRESS", answeredAt: new Date() } });
+  if (!won.count || !caller) {
+    await hangupQuietly(calleeCallControlId);
+    return;
+  }
+  await db.callLeg.updateMany({ where: { callControlId: calleeCallControlId }, data: { state: "answered" } });
+  await callAction(caller.callControlId, "playback_stop").catch(() => {});
+  await callAction(calleeCallControlId, "bridge", { call_control_id: caller.callControlId });
+}
+
+/** Step 2: the user's softphone is up. Play ringback to them and dial the customer (or the teammate). */
 async function onOutboundSoftphoneAnswered(agentCallControlId: string, callId: string) {
   const call = await db.call.findUnique({ where: { id: callId } });
   if (!call || call.status !== "RINGING") {
@@ -241,6 +389,27 @@ async function onOutboundSoftphoneAnswered(agentCallControlId: string, callId: s
     await callAction(agentCallControlId, "playback_start", { audio_url: ringbackUrl(), loop: "infinity" });
   } catch (e) {
     console.warn("Ringback failed (is PUBLIC_URL reachable?)", e);
+  }
+  if (call.internal) {
+    try {
+      const [callee, caller] = await Promise.all([
+        db.user.findUniqueOrThrow({ where: { id: call.toUserId! } }),
+        db.membership.findUniqueOrThrow({ where: { userId_orgId: { userId: call.userId!, orgId: call.orgId } }, include: { user: true } }),
+      ]);
+      if (!callee.sipUsername) throw new Error("Teammate's softphone isn't set up");
+      const leg = await dialSoftphone({
+        sipUsername: callee.sipUsername,
+        from: call.fromNumber,
+        fromDisplayName: `${caller.user.name}${caller.extension ? ` ext ${caller.extension}` : ""}`,
+        state: { k: "int-callee", callId },
+      });
+      await db.callLeg.create({ data: { callId, userId: callee.id, callControlId: leg } });
+    } catch (e) {
+      console.error("Internal call failed", e);
+      await db.call.update({ where: { id: callId }, data: { status: "NO_ANSWER", endedAt: new Date() } });
+      await hangupQuietly(agentCallControlId);
+    }
+    return;
   }
   try {
     const pstn = await dialPstn({ to: call.toNumber, from: call.fromNumber, state: { k: "out-pstn", callId } });
@@ -280,8 +449,11 @@ async function connect(customerCallControlId: string, callId: string, agentCallC
 async function onBridged(callControlId: string) {
   if (!recordingEnabled()) return;
   const isCustomer = await db.call.findUnique({ where: { telnyxCallControlId: callControlId }, select: { id: true } });
-  const isAgent = isCustomer ? null : await db.callLeg.findUnique({ where: { callControlId }, select: { id: true } });
+  const isAgent = isCustomer
+    ? null
+    : await db.callLeg.findUnique({ where: { callControlId }, select: { id: true, call: { select: { internal: true } } } });
   if (!isCustomer && !isAgent) return;
+  if (isAgent?.call.internal) return; // teammate calls aren't recorded or transcribed
   try {
     await startTranscription(callControlId);
     if (isCustomer) await startCallRecording(callControlId);
@@ -307,6 +479,13 @@ async function onHangup(callControlId: string, state: ClientState | null) {
   if (leg) {
     await db.callLeg.update({ where: { id: leg.id }, data: { state: "ended" } });
     const { call } = leg;
+    if (call.internal) {
+      // Either side of a teammate call hanging up ends it for both
+      const others = await db.callLeg.findMany({ where: { callId: call.id, state: { in: ["ringing", "answered"] } } });
+      await Promise.all(others.map((o) => hangupQuietly(o.callControlId)));
+      await finishCall(call.id);
+      return;
+    }
     if (leg.state === "answered") {
       // The user hung up (connected, or still waiting on an outbound call)
       await finishCall(call.id);

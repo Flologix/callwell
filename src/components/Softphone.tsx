@@ -200,7 +200,9 @@ export function SoftphoneProvider({ numbers, children }: { numbers: BusinessNumb
   const dial = useCallback(
     async (to: string, fromNumberId?: string) => {
       const from = numbers.find((n) => n.id === fromNumberId) ?? numbers[0];
-      const destination = toE164(to);
+      // 2–4 digits = a teammate's extension; anything longer is a phone number
+      const extension = /^\d{2,4}$/.test(to.trim()) ? to.trim() : null;
+      const destination = extension ?? toE164(to);
       if (!clientRef.current || status !== "ready") throw new Error("Softphone is not connected");
       if (!from) throw new Error("Add a phone number in Settings first");
       if (!destination) throw new Error("Invalid phone number");
@@ -209,7 +211,7 @@ export function SoftphoneProvider({ numbers, children }: { numbers: BusinessNumb
       setOpen(true);
       const pending: Pending = { from: from.e164, at: Date.now(), canceled: false };
       pendingRef.current = pending;
-      setCall({ rtc: null, state: "dialing", direction: "outbound", remote: destination, muted: false, held: false, connected: false });
+      setCall({ rtc: null, state: "dialing", direction: "outbound", remote: extension ? `ext ${extension}` : destination, muted: false, held: false, connected: false });
 
       const res = await fetch("/api/calls", {
         method: "POST",
@@ -493,7 +495,7 @@ function SoftphonePanel({ onChange }: { onChange: (c: ActiveCall) => void }) {
               }}
               inputMode="tel"
               autoComplete="off"
-              placeholder="Enter a number"
+              placeholder="Number or extension"
               className={`h-12 w-full bg-transparent px-8 text-center font-light tracking-wide caret-brand outline-none placeholder:text-base placeholder:text-subtle ${
                 input.length > 12 ? "text-xl" : "text-2xl"
               }`}
@@ -504,6 +506,7 @@ function SoftphonePanel({ onChange }: { onChange: (c: ActiveCall) => void }) {
               </button>
             )}
           </div>
+          {/^\d{2,4}$/.test(input) && <p className="-mt-1 text-center text-xs text-muted">Teammate extension</p>}
           <Keypad onPress={press} />
           {dialError && <p className="mt-3 text-center text-xs text-danger">{dialError}</p>}
           <div className="mt-5 flex justify-center">

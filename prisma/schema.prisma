@@ -61,11 +61,14 @@ model Membership {
   userId    String
   orgId     String
   role      Role         @default(MEMBER)
+  // Short internal number (e.g. "101"): reachable from the phone menu and by teammates' dialers
+  extension String?
   createdAt DateTime     @default(now())
   user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
 
   @@unique([userId, orgId])
+  @@unique([orgId, extension])
 }
 
 model PhoneNumber {
@@ -76,6 +79,10 @@ model PhoneNumber {
   telnyxId      String?
   // Telnyx AI Assistant that answers when nobody picks up (instead of voicemail)
   aiAssistantId String?
+  // Phone menu: callers hear menuGreeting and press an option (menuOptions) or a teammate's extension
+  menuEnabled   Boolean            @default(false)
+  menuGreeting  String?
+  menuOptions   Json?              // [{ digit: "1", label: "Sales", userIds: [...] }]
   createdAt     DateTime           @default(now())
   org           Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
   // No assignments = shared with (and rings) the whole organization
@@ -143,7 +150,8 @@ model Call {
   id                  String        @id @default(cuid())
   orgId               String
   phoneNumberId       String
-  conversationId      String
+  // Null for internal (teammate-to-teammate) calls, which don't belong to a customer thread
+  conversationId      String?
   direction           Direction
   fromNumber          String
   toNumber            String
@@ -159,9 +167,14 @@ model Call {
   recordingUrl        String?
   // Claude-written recap; "" while being generated or when there was nothing to summarize
   summary             String?
+  // Teammate-to-teammate call by extension (browser to browser, never touches the phone network)
+  internal            Boolean       @default(false)
+  toUserId            String?
+  // The caller was answered by us first (phone menu), so later steps must not answer again
+  customerAnswered    Boolean       @default(false)
   org                 Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
   phoneNumber         PhoneNumber   @relation(fields: [phoneNumberId], references: [id], onDelete: Cascade)
-  conversation        Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation        Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user                User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
   legs                CallLeg[]
   transcript          TranscriptSegment[]

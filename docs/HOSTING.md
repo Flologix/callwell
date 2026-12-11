@@ -159,6 +159,11 @@ manage numbers and people. Each person signs in once and allows the microphone.
 Under each number, choose who it rings. If nobody is selected, it rings everyone. The first person to answer gets the
 call; if nobody answers within `RING_TIMEOUT_SECS` (default 25), the caller reaches voicemail.
 
+**Extensions and phone menu (optional):** every teammate gets an extension (101, 102, …), editable under
+*Settings → Team*. Turn on **Phone menu** under a number to have callers hear "press 1 for sales, 2 for support, or
+dial an extension". Each option rings the people you pick, and pressing nothing rings the number's usual group.
+Teammates can call each other by typing an extension in the dialer (browser to browser, free).
+
 **AI receptionist (optional):** create an assistant under **AI → Assistants** in the Telnyx portal and paste its ID
 into the number's *If unanswered* field. It answers instead of voicemail.
 

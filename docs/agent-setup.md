@@ -56,6 +56,10 @@ Ask whether they want **a new number** or **to keep their existing one**.
 `set_number_routing` for each number: who it rings (empty = everyone) and optionally a Telnyx AI Assistant ID
 for unanswered calls. Each teammate signs in once and allows the microphone.
 
+Everyone gets an extension automatically (101, 102, …; `add_member` can set a specific one). If the company wants a
+phone menu ("press 1 for sales, 2 for support, or dial an extension"), ask which options and who each should ring,
+then `set_phone_menu`. Teammates can call each other by typing an extension in the dialer.
+
 ### 7. Compliance (the user does these in the Telnyx portal; you explain them)
 - **10DLC registration** (Messaging → 10DLC) before US texting works from local numbers; days to ~2 weeks.
   Toll-free numbers use toll-free verification instead.

@@ -5,7 +5,7 @@ Guidance for AI coding agents working in this repository.
 ## Setting Callwell up for a company
 Follow **`docs/agent-setup.md`**. The `callwell` MCP server (`mcp/server.mjs`, registered in `.mcp.json`) provides
 the tools it uses — `setup_status`, `provision_telnyx`, `create_workspace`, `add_member`, `search_numbers`,
-`add_number`, `set_number_routing`, `list_workspaces` — and serves the same playbook as the `setup_callwell` prompt.
+`add_number`, `set_number_routing`, `set_phone_menu`, `list_workspaces` — and serves the same playbook as the `setup_callwell` prompt.
 
 ## Project
 Next.js 15 (App Router) + TypeScript, Postgres via Prisma, Telnyx (WebRTC, Call Control, Messaging), Claude for call

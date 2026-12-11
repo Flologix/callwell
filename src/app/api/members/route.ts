@@ -1,10 +1,12 @@
 import bcrypt from "bcryptjs";
 import { badRequest, forbidden, getContext, isAdmin, json, readJson, unauthorized } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { ensureExtensions } from "@/lib/extensions";
 
 export async function GET() {
   const ctx = await getContext();
   if (!ctx) return unauthorized();
+  await ensureExtensions(ctx.orgId);
   const members = await db.membership.findMany({
     where: { orgId: ctx.orgId },
     orderBy: { createdAt: "asc" },
@@ -16,6 +18,7 @@ export async function GET() {
       name: m.user.name,
       email: m.user.email,
       role: m.role,
+      extension: m.extension,
       softphoneReady: Boolean(m.user.sipUsername),
     })),
   );
@@ -46,5 +49,6 @@ export async function POST(req: Request) {
     create: { userId: user.id, orgId: ctx.orgId, role },
     update: {},
   });
+  await ensureExtensions(ctx.orgId);
   return json({ ok: true });
 }

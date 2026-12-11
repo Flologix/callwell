@@ -63,7 +63,7 @@ export async function handleVoiceEvent(type: string, p: VoicePayload) {
         await callAction(p.call_control_id, "ai_assistant_start", { assistant: { id: state.assistantId } });
       break;
     case "call.speak.ended":
-      if (state?.k === "vm")
+      if (state?.k === "vm") {
         await callAction(p.call_control_id, "record_start", {
           format: "mp3",
           channels: "single",
@@ -71,6 +71,9 @@ export async function handleVoiceEvent(type: string, p: VoicePayload) {
           max_length: 180,
           client_state: encodeState(state),
         });
+        // Voicemails get a transcript too (the caller is the only speaker)
+        if (recordingEnabled()) await startTranscription(p.call_control_id).catch((e) => console.error("Voicemail transcription failed", e));
+      }
       else if (state?.k === "notice") await callAction(p.call_control_id, "bridge", { call_control_id: state.to });
       break;
     case "call.bridged":
@@ -123,7 +126,7 @@ async function onInboundCall(p: VoicePayload) {
   const users = await db.user.findMany({ where: { id: { in: userIds }, sipUsername: { not: null } } });
 
   const contact = await db.contact.findUnique({ where: { orgId_phone: { orgId: number.orgId, phone: from } } });
-  const displayName = `${contact?.name ?? from} → ${number.label}`;
+  const displayName = `${contact?.name ?? from} - ${number.label}`;
 
   const results = await Promise.allSettled(
     users.map(async (user) => {

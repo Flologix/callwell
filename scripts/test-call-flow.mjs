@@ -275,6 +275,8 @@ try {
   check("race: early PSTN failure still releases the user", call.status === "NO_ANSWER" && action(m, a4.response.data.call_control_id, "hangup").length);
 
   // ===== misc =====
+  const badNames = reqs.filter((r) => r.path === "/v2/calls" && r.body?.from_display_name !== undefined && !/^[A-Za-z0-9 \-_~!.+]{1,128}$/.test(r.body.from_display_name));
+  check("every dial uses a from_display_name Telnyx accepts", !badNames.length, badNames.map((r) => r.body.from_display_name).join(" | "));
   const rb = await fetch(`${APP}/api/ringback`);
   check("ringback tone served to Telnyx without auth", rb.status === 200 && rb.headers.get("content-type") === "audio/wav");
 } catch (e) {

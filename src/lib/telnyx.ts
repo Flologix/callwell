@@ -2,6 +2,7 @@ import "server-only";
 import { createPublicKey, verify } from "node:crypto";
 import type { User } from "@prisma/client";
 import { db } from "./db";
+import { countryForAreaCode } from "./area-codes";
 
 // Overridable so the call-flow test can point at a local mock
 const BASE = process.env.TELNYX_API_BASE ?? "https://api.telnyx.com/v2";
@@ -90,6 +91,19 @@ export async function hangupQuietly(callControlId: string) {
   }
 }
 
+/** Telnyx only accepts letters, digits, spaces and -_~!.+ in from_display_name (max 128). */
+export function toDisplayName(text: string) {
+  return (
+    text
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^A-Za-z0-9 \-_~!.+]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 128) || "Callwell"
+  );
+}
+
 export async function dialSoftphone(opts: {
   sipUsername: string;
   from: string;
@@ -102,7 +116,7 @@ export async function dialSoftphone(opts: {
       connection_id: env("TELNYX_CALL_CONTROL_APP_ID"),
       to: `sip:${opts.sipUsername}@sip.telnyx.com`,
       from: opts.from,
-      from_display_name: opts.fromDisplayName.slice(0, 120),
+      from_display_name: toDisplayName(opts.fromDisplayName),
       timeout_secs: opts.timeoutSecs ?? Number(process.env.RING_TIMEOUT_SECS ?? 25),
       client_state: encodeState(opts.state),
       // Lets the browser recognise the leg for its own outbound call and auto-answer it
@@ -126,9 +140,18 @@ export async function dialPstn(opts: { to: string; from: string; state: ClientSt
   return data.call_control_id;
 }
 
-/** Live transcription of what this leg's party says (their "inbound" audio track). */
-export function startTranscription(callControlId: string) {
-  return callAction(callControlId, "transcription_start", { language: "en", transcription_tracks: "inbound" });
+/**
+ * Live transcription of what this leg's party says ("inbound" = the audio coming from this leg), so each
+ * side is transcribed separately and we always know who spoke. Only final results are sent.
+ */
+export async function startTranscription(callControlId: string) {
+  const res = await callAction(callControlId, "transcription_start", {
+    transcription_engine: "Google",
+    transcription_engine_config: { transcription_engine: "Google", language: "en", model: "phone_call", interim_results: false },
+    transcription_tracks: "inbound",
+  });
+  console.log(`[telnyx] transcription_start cc=${callControlId.slice(-8)} → ${JSON.stringify(res?.data ?? res)}`);
+  return res;
 }
 
 /** Record both sides of a bridged call, one per stereo channel. */
@@ -193,7 +216,7 @@ export async function claimNumber(e164: string): Promise<string> {
 
 export async function searchNumbers(areaCode: string) {
   const q = new URLSearchParams({
-    "filter[country_code]": "US",
+    "filter[country_code]": countryForAreaCode(areaCode),
     "filter[national_destination_code]": areaCode,
     "filter[limit]": "10",
   });

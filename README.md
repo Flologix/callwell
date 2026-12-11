@@ -6,10 +6,10 @@ The business phone your whole team shares, self-hosted on your own Telnyx accoun
 - **Team ringing:** incoming calls ring everyone assigned to a number at once, and the first to answer gets the call.
 - **Browser softphone:** call from any browser, always showing your business number as caller ID.
 - **Voicemail, or an AI receptionist** when nobody picks up.
-- **Recording, live transcripts and Claude call summaries** with action items.
+- **Voicemail and call recording**, plus live transcripts and Claude call summaries with action items *(experimental: still being verified on live calls)*.
 - **Multi-tenant** workspaces, roles, signed webhooks, rate-limited login, and toll-fraud guardrails.
 
-▶️ **[Watch the 58-second demo](docs/callwell-demo.mp4)**
+▶️ **[Watch the 65-second demo](docs/callwell-demo.mp4)**
 
 **Stack:** Next.js 15 (App Router) · TypeScript · Postgres + Prisma · Telnyx WebRTC, Call Control, and Messaging · Claude · Tailwind
 
@@ -148,3 +148,7 @@ Known limits:
 - **SaaS tenancy for SMS:** each customer business needs its own 10DLC brand, through Telnyx managed accounts or the 10DLC API.
 - **Mobile and desktop:** a React Native app with the Telnyx mobile SDKs (push for incoming calls), or wrap this app with Tauri.
 - Call transfer, warm handoff from the AI assistant to a person, business hours and IVR, and CRM integrations.
+
+## License
+
+[AGPL-3.0](LICENSE). You can use, modify and self-host Callwell freely. If you run a modified version as a service for other people, you must make your source code available to them under the same license. For a commercial license without those terms (for example, a closed white-label version), open an issue.

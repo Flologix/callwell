@@ -183,7 +183,10 @@ function ThreadView({ id, onActivity }: { id: string; onActivity: () => void }) 
   const bottom = useRef<HTMLDivElement>(null);
   const t = thread.data;
 
-  useEffect(() => bottom.current?.scrollIntoView(), [t?.timeline.length]);
+  // Braces matter: scrollIntoView() returns a Promise in newer browsers, and effects may only return a cleanup
+  useEffect(() => {
+    bottom.current?.scrollIntoView();
+  }, [t?.timeline.length]);
 
   const send = async () => {
     if (!text.trim()) return;

@@ -17,6 +17,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
   const type: string = event?.event_type ?? "";
+  if (process.env.TELNYX_LOG_EVENTS !== "false") {
+    // One line per event; payload shape only for transcription (never message text or numbers)
+    const p = event?.payload ?? {};
+    const shape = type.includes("transcription") ? ` keys=${Object.keys(p).join(",")} data=${JSON.stringify(Object.keys(p.transcription_data ?? {}))}` : "";
+    console.log(`[telnyx] ${type} cc=${String(p.call_control_id ?? p.id ?? "").slice(-8)}${shape}`);
+  }
   try {
     if (type.startsWith("call.")) await handleVoiceEvent(type, event.payload);
     else if (type.startsWith("message.")) await handleMessagingEvent(type, event.payload);

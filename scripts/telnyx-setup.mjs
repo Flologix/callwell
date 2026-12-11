@@ -9,13 +9,14 @@ if (!TELNYX_API_KEY || !PUBLIC_URL) {
 }
 const webhookUrl = `${PUBLIC_URL.replace(/\/$/, "")}/api/webhooks/telnyx`;
 
-async function telnyx(path, body) {
+async function telnyx(path, body, { method = "POST", allowFail = false } = {}) {
   const res = await fetch(`https://api.telnyx.com/v2${path}`, {
-    method: "POST",
+    method,
     headers: { Authorization: `Bearer ${TELNYX_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   const json = await res.json();
+  if (!res.ok && allowFail) return null;
   if (!res.ok) {
     console.error(`POST ${path} failed (${res.status}):`, JSON.stringify(json.errors ?? json, null, 2));
     process.exit(1);
@@ -26,13 +27,24 @@ async function telnyx(path, body) {
 const suffix = randomBytes(3).toString("hex");
 
 console.log("Creating outbound voice profile…");
-const ovp = await telnyx("/outbound_voice_profiles", {
-  name: `callwell-${suffix}`,
-  // Toll-fraud guardrails: only US/Canada destinations, and a hard daily spend cap
+// Toll-fraud guardrails: only US/Canada destinations, and a hard daily spend cap
+const guardrails = {
   whitelisted_destinations: ["US", "CA"],
   daily_spend_limit_enabled: true,
   daily_spend_limit: process.env.TELNYX_DAILY_SPEND_LIMIT ?? "25.00",
-});
+};
+let ovp = await telnyx("/outbound_voice_profiles", { name: `callwell-${suffix}`, ...guardrails }, { allowFail: true });
+if (!ovp) {
+  // Trial/starter accounts allow a single outbound voice profile: reuse it with the same guardrails
+  const res = await fetch("https://api.telnyx.com/v2/outbound_voice_profiles", { headers: { Authorization: `Bearer ${TELNYX_API_KEY}` } });
+  const existing = (await res.json()).data?.[0];
+  if (!existing) {
+    console.error("Could not create or find an outbound voice profile.");
+    process.exit(1);
+  }
+  console.log(`  Reusing existing profile "${existing.name}" (your account allows only one).`);
+  ovp = await telnyx(`/outbound_voice_profiles/${existing.id}`, guardrails, { method: "PATCH" });
+}
 
 console.log("Creating Call Control application (inbound routing + voicemail)…");
 const app = await telnyx("/call_control_applications", {

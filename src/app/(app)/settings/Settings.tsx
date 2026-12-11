@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, Check, Link2, Phone, Search, ShoppingCart, UserPlus } from "lucide-react";
+import { Bot, Check, KeyRound, Link2, Phone, Search, ShoppingCart, UserPlus } from "lucide-react";
 import { useSoftphone } from "@/components/Softphone";
 import { Avatar, Badge, Button, Card, Input, PageHeader, Select } from "@/components/ui";
 import { api, usePolling } from "@/lib/fetcher";
@@ -46,6 +46,10 @@ export function Settings({ admin }: { admin: boolean }) {
           </Card>
         </Section>
 
+        <Section title="Your account" description="Use a long, unique password — the app is reachable from the internet.">
+          <ChangePassword />
+        </Section>
+
         <Section title="Phone numbers" description="Pick who each number rings. Leave everyone unchecked and it rings the whole team.">
           <div className="space-y-3">
             {numbers.data?.map((n) => (
@@ -78,6 +82,44 @@ export function Settings({ admin }: { admin: boolean }) {
         </Section>
       </div>
     </div>
+  );
+}
+
+function ChangePassword() {
+  const empty = { currentPassword: "", newPassword: "", confirm: "" };
+  const [form, setForm] = useState(empty);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string }>();
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    if (form.newPassword !== form.confirm) return setMsg({ ok: false, text: "New passwords don't match" });
+    setBusy(true);
+    try {
+      await api("/api/account/password", { body: { currentPassword: form.currentPassword, newPassword: form.newPassword } });
+      setForm(empty);
+      setMsg({ ok: true, text: "Password updated" });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="p-5">
+      <p className="mb-3 flex items-center gap-2 text-sm font-medium">
+        <KeyRound size={16} className="text-brand" /> Change password
+      </p>
+      <div className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
+        <Input type="password" autoComplete="current-password" placeholder="Current password" value={form.currentPassword} onChange={(e) => setForm({ ...form, currentPassword: e.target.value })} />
+        <Input type="password" autoComplete="new-password" placeholder="New password (12+ characters)" value={form.newPassword} onChange={(e) => setForm({ ...form, newPassword: e.target.value })} />
+        <Input type="password" autoComplete="new-password" placeholder="Confirm new password" value={form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.value })} />
+        <Button onClick={save} disabled={busy || !form.currentPassword || !form.newPassword}>
+          Update
+        </Button>
+      </div>
+      {msg && <p className={`mt-3 text-sm ${msg.ok ? "text-success" : "text-danger"}`}>{msg.text}</p>}
+    </Card>
   );
 }
 

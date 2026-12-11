@@ -71,6 +71,19 @@ async function findWorkspace(ref) {
 
 const newPassword = () => randomBytes(12).toString("base64url");
 
+// North American area codes that belong to Canada; everything else in +1 is treated as US
+const CANADA = new Set("204 226 236 249 250 257 263 289 306 343 354 365 367 368 382 387 403 416 418 428 431 437 438 450 468 474 506 514 519 548 579 581 584 587 604 613 639 647 672 683 705 709 742 753 778 780 782 807 819 825 867 873 879 902 905 942".split(" "));
+
+/** Re-read .env so keys the user adds mid-session are picked up without restarting the server. */
+function refreshEnv() {
+  if (!existsSync(ENV_PATH)) return;
+  for (const line of readFileSync(ENV_PATH, "utf8").split("\n")) {
+    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
+    if (m) process.env[m[1]] = m[2].replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1");
+  }
+}
+
+
 // ---------- server ----------
 
 const server = new McpServer(
@@ -84,6 +97,10 @@ const server = new McpServer(
     ].join(" "),
   },
 );
+
+// Every tool sees the current .env
+const registerTool = server.registerTool.bind(server);
+server.registerTool = (name, config, cb) => registerTool(name, config, (...args) => (refreshEnv(), cb(...args)));
 
 server.registerPrompt(
   "setup_callwell",
@@ -217,14 +234,22 @@ server.registerTool(
     const webhook = `${env.PUBLIC_URL.replace(/\/$/, "")}/api/webhooks/telnyx`;
     const suffix = randomBytes(3).toString("hex");
     try {
-      const ovp = await telnyx("/outbound_voice_profiles", {
-        body: {
-          name: `callwell-${suffix}`,
-          whitelisted_destinations: ["US", "CA"],
-          daily_spend_limit_enabled: true,
-          daily_spend_limit: daily_spend_limit_usd.toFixed(2),
-        },
-      });
+      const guardrails = {
+        whitelisted_destinations: ["US", "CA"],
+        daily_spend_limit_enabled: true,
+        daily_spend_limit: daily_spend_limit_usd.toFixed(2),
+      };
+      let ovp;
+      let reusedProfile = null;
+      try {
+        ovp = await telnyx("/outbound_voice_profiles", { body: { name: `callwell-${suffix}`, ...guardrails } });
+      } catch (e) {
+        // Trial/starter accounts allow a single outbound voice profile: reuse it with the same guardrails
+        const [existing] = (await telnyx("/outbound_voice_profiles")) ?? [];
+        if (!/403/.test(e.message) || !existing) throw e;
+        ovp = await telnyx(`/outbound_voice_profiles/${existing.id}`, { method: "PATCH", body: guardrails });
+        reusedProfile = existing.name;
+      }
       const app = await telnyx("/call_control_applications", {
         body: { application_name: `callwell-${suffix}`, webhook_event_url: webhook, webhook_api_version: "2", outbound: { outbound_voice_profile_id: ovp.id } },
       });
@@ -242,6 +267,9 @@ server.registerTool(
       if (write_env) writeEnv(values);
       return text(
         `Created Telnyx resources (webhooks → ${webhook}).\n` +
+          (reusedProfile
+            ? `Your account allows only one outbound voice profile, so the existing "${reusedProfile}" profile is used, now limited to US/Canada with a $${daily_spend_limit_usd}/day cap.\n`
+            : "") +
           (write_env ? "Saved to .env. " : `Add to .env:\n${Object.entries(values).map(([k, v]) => `${k}="${v}"`).join("\n")}\n`) +
           "Restart the Callwell app so it picks them up, then run setup_status.",
       );
@@ -355,17 +383,26 @@ server.registerTool(
   "search_numbers",
   {
     title: "Search available phone numbers",
-    description: "Finds US numbers with voice + SMS available to buy in an area code, with monthly cost. Read-only.",
+    description: "Finds US or Canadian numbers (detected from the area code) with voice + SMS available to buy, with monthly cost. Read-only.",
     inputSchema: { area_code: z.string().regex(/^\d{3}$/) },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ area_code }) => {
     try {
-      const q = new URLSearchParams({ "filter[country_code]": "US", "filter[national_destination_code]": area_code, "filter[limit]": "10" });
+      const country = CANADA.has(area_code) ? "CA" : "US";
+      const q = new URLSearchParams({ "filter[country_code]": country, "filter[national_destination_code]": area_code, "filter[limit]": "10" });
       q.append("filter[features][]", "voice");
       q.append("filter[features][]", "sms");
-      const data = await telnyx(`/available_phone_numbers?${q}`);
-      if (!data?.length) return text(`No numbers available in ${area_code}. Try a neighbouring area code.`);
+      const data = await telnyx(`/available_phone_numbers?${q}`).catch((e) => {
+        if (/No numbers found/i.test(e.message)) return [];
+        throw e;
+      });
+      if (!data?.length) return text(`No numbers with voice + SMS available in ${area_code} right now. Try a neighbouring area code.`);
+      if (data.every((n) => /-{4}$/.test(n.phone_number)))
+        return text(
+          `Numbers exist in ${area_code} ($${Number(data[0].cost_information?.monthly_cost ?? 1).toFixed(2)}/mo), but Telnyx hides the digits ` +
+            "on trial accounts. The user needs to upgrade their Telnyx account (add a payment method / complete verification) before a number can be chosen and bought.",
+        );
       return json(
         data.map((n) => ({
           number: n.phone_number,
